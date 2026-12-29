@@ -1,6 +1,7 @@
 package eu.ha3.presencefootsteps.util;
 
 import java.util.Random;
+
 import net.minecraft.util.Mth;
 
 public interface MathUtil {

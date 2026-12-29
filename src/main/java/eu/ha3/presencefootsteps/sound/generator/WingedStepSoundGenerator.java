@@ -2,12 +2,16 @@ package eu.ha3.presencefootsteps.sound.generator;
 
 import eu.ha3.presencefootsteps.sound.State;
 import eu.ha3.presencefootsteps.util.MathUtil;
+import eu.ha3.presencefootsteps.world.SoundsKey;
+import eu.ha3.presencefootsteps.config.Variator;
+import eu.ha3.presencefootsteps.sound.Options;
+import eu.ha3.presencefootsteps.sound.SoundEngine;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
-import eu.ha3.presencefootsteps.sound.Options;
 
 class WingedStepSoundGenerator extends TerrestrialStepSoundGenerator {
-
+    private static final SoundsKey SWIFT = SoundsKey.of("_SWIFT");
+    private static final SoundsKey WING = SoundsKey.of("_WING");
     protected boolean isFalling = false;
 
     protected FlightState state = FlightState.IDLE;
@@ -15,30 +19,30 @@ class WingedStepSoundGenerator extends TerrestrialStepSoundGenerator {
     private long lastTimeImmobile;
     protected long nextFlapTime;
 
-    public WingedStepSoundGenerator(Modifier<TerrestrialStepSoundGenerator> modifier) {
-        super(modifier);
+    public WingedStepSoundGenerator(LivingEntity entity, SoundEngine engine, Modifier<TerrestrialStepSoundGenerator> modifier) {
+        super(entity, engine, modifier);
     }
 
     @Override
-    public boolean generateFootsteps(LivingEntity ply) {
+    public void generateFootsteps() {
         lastTimeImmobile = timeImmobile;
-        return super.generateFootsteps(ply);
+        super.generateFootsteps();
     }
 
     @Override
-    protected void simulateAirborne(LivingEntity ply) {
+    protected void simulateAirborne() {
         isFalling = motionTracker.getMotionY() < -0.3;
-        super.simulateAirborne(ply);
+        super.simulateAirborne();
         if (isAirborne) {
-            simulateFlying(ply);
+            simulateFlying();
         }
     }
 
     @Override
-    protected boolean updateImmobileState(LivingEntity ply, float reference) {
+    protected boolean updateImmobileState(float reference) {
 
         if (isAirborne) {
-            final Vec3 vel = ply.getDeltaMovement();
+            final Vec3 vel = entity.getDeltaMovement();
 
             boolean stationary = vel.x != 0 && vel.z != 0;
             lastReference = reference;
@@ -47,16 +51,17 @@ class WingedStepSoundGenerator extends TerrestrialStepSoundGenerator {
                 isImmobile = true;
             } else if (isImmobile && !stationary) {
                 isImmobile = false;
-                return System.currentTimeMillis() - timeImmobile > variator.IMMOBILE_DURATION;
+                return System.currentTimeMillis() - timeImmobile > engine.getIsolator().variator().IMMOBILE_DURATION;
             }
 
             return false;
         }
 
-        return super.updateImmobileState(ply, reference);
+        return super.updateImmobileState(reference);
     }
 
     protected int getWingSpeed() {
+        Variator variator = engine.getIsolator().variator();
         return switch (state) {
             case COASTING -> flapMod == 0
                     ? variator.WING_SPEED_COAST
@@ -69,49 +74,51 @@ class WingedStepSoundGenerator extends TerrestrialStepSoundGenerator {
     }
 
     @Override
-    protected void simulateJumpingLanding(LivingEntity ply) {
-        if (hasStoppingConditions(ply)) {
+    protected void simulateJumpingLanding() {
+        if (hasStoppingConditions()) {
             return;
         }
 
         final long now = System.currentTimeMillis();
 
         float speed = (float) Math.sqrt(motionTracker.getHorizontalSpeed());
+        Variator variator = engine.getIsolator().variator();
 
         if (isAirborne) {
             nextFlapTime = now + variator.WING_JUMPING_REST_TIME;
         }
 
-        boolean hugeLanding = !isAirborne && ply.fallDistance > variator.HUGEFALL_LANDING_DISTANCE_MIN;
+        boolean hugeLanding = !isAirborne && lastFallDistance > variator.HUGEFALL_LANDING_DISTANCE_MIN;
         boolean speedingJumpStateChange = speed > variator.MIN_MOTION_HOR;
 
         if (hugeLanding || speedingJumpStateChange) {
             if (!isAirborne) {
                 float volume = speedingJumpStateChange ? 2
-                        : MathUtil.scalex(ply.fallDistance, variator.HUGEFALL_LANDING_DISTANCE_MIN, variator.HUGEFALL_LANDING_DISTANCE_MAX);
-                acoustics.playAcoustic(ply, "_SWIFT", State.LAND, Options.singular("gliding_volume", volume));
+                        : MathUtil.scalex(lastFallDistance, variator.HUGEFALL_LANDING_DISTANCE_MIN, variator.HUGEFALL_LANDING_DISTANCE_MAX);
+                engine.getIsolator().acoustics().playAcoustic(entity, SWIFT, State.LAND, Options.singular("gliding_volume", volume));
             } else {
-                acoustics.playAcoustic(ply, "_SWIFT", State.JUMP, Options.EMPTY);
+                engine.getIsolator().acoustics().playAcoustic(entity, SWIFT, State.JUMP, Options.EMPTY);
             }
         }
 
-        if (isAirborne && isJumping(ply)) {
-            simulateJumping(ply);
+        if (isAirborne && isJumping()) {
+            simulateJumping();
         } else if (!isAirborne && hugeLanding) {
-            simulateLanding(ply);
+            simulateLanding();
         }
     }
 
-    protected void simulateFlying(LivingEntity ply) {
+    protected void simulateFlying() {
         final long now = System.currentTimeMillis();
+        Variator variator = engine.getIsolator().variator();
 
-        if (updateState(motionTracker.getHorizontalSpeed(), motionTracker.getMotionY(), ply.xxa)) {
+        if (updateState(motionTracker.getHorizontalSpeed(), motionTracker.getMotionY(), entity.xxa)) {
             nextFlapTime = now + variator.FLIGHT_TRANSITION_TIME;
         }
 
-        if (!ply.isUnderWater() && !isFalling && now > nextFlapTime) {
-            nextFlapTime = now + getWingSpeed() + (ply.level().random.nextInt(100) - 50);
-            flapMod = (flapMod + 1) % (1 + ply.level().random.nextInt(4));
+        if (!entity.isUnderWater() && !isFalling && now > nextFlapTime) {
+            nextFlapTime = now + getWingSpeed() + (entity.level().random.nextInt(100) - 50);
+            flapMod = (flapMod + 1) % (1 + entity.level().random.nextInt(4));
 
             float volume = 1;
             long diffImmobile = now - lastTimeImmobile;
@@ -122,13 +129,14 @@ class WingedStepSoundGenerator extends TerrestrialStepSoundGenerator {
                         variator.WING_IMMOBILE_FADE_START + variator.WING_IMMOBILE_FADE_DURATION);
             }
 
-            acoustics.playAcoustic(ply, "_WING", State.WALK, Options.singular("gliding_volume", volume));
+            engine.getIsolator().acoustics().playAcoustic(entity, WING, State.WALK, Options.singular("gliding_volume", volume));
         }
     }
 
     protected boolean updateState(double horSpeed, double verticalSpeed, double strafe) {
         float motionHor = (float) Math.sqrt(horSpeed);
         FlightState result = FlightState.IDLE;
+        Variator variator = engine.getIsolator().variator();
         if (motionHor > variator.MIN_DASH_MOTION) {
             result = FlightState.DASHING;
         } else if (motionHor > variator.MIN_COAST_MOTION && (float) Math.abs(verticalSpeed) < variator.MIN_COAST_MOTION / 20) {
