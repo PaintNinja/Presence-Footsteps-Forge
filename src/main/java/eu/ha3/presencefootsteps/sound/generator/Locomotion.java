@@ -1,21 +1,24 @@
 package eu.ha3.presencefootsteps.sound.generator;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Supplier;
+import java.util.function.BiFunction;
+
+import eu.ha3.presencefootsteps.sound.SoundEngine;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
 public enum Locomotion {
     NONE,
-    BIPED(() -> new TerrestrialStepSoundGenerator(new Modifier<>())),
-    QUADRUPED(() -> new TerrestrialStepSoundGenerator(new QuadrupedModifier())),
-    FLYING(() -> new WingedStepSoundGenerator(new QuadrupedModifier())),
-    FLYING_BIPED(() -> new WingedStepSoundGenerator(new Modifier<>()));
+    BIPED((entity, engine) -> new TerrestrialStepSoundGenerator(entity, engine, new Modifier<>())),
+    QUADRUPED((entity, engine) -> new TerrestrialStepSoundGenerator(entity, engine, new QuadrupedModifier())),
+    FLYING((entity, engine) -> new WingedStepSoundGenerator(entity, engine, new QuadrupedModifier())),
+    FLYING_BIPED((entity, engine) -> new WingedStepSoundGenerator(entity, engine, new Modifier<>()));
 
     private static final Map<String, Locomotion> registry = new Object2ObjectOpenHashMap<>();
 
@@ -26,21 +29,21 @@ public enum Locomotion {
         }
     }
 
-    private final Supplier<Optional<StepSoundGenerator>> constructor;
+    private final BiFunction<LivingEntity, SoundEngine, Optional<StepSoundGenerator>> constructor;
 
     private static final String AUTO_TRANSLATION_KEY = "menu.pf.stance.auto";
-    private final String translationKey = "menu.pf.stance." + name().toLowerCase();
+    private final String translationKey = "menu.pf.stance." + name().toLowerCase(Locale.ROOT);
 
     Locomotion() {
-        constructor = Optional::empty;
+        constructor = (entity, engine) -> Optional.empty();
     }
 
-    Locomotion(Supplier<StepSoundGenerator> gen) {
-        constructor = () -> Optional.of(gen.get());
+    Locomotion(BiFunction<LivingEntity, SoundEngine, StepSoundGenerator> gen) {
+        constructor = (entity, engine) -> Optional.of(gen.apply(entity, engine));
     }
 
-    public Optional<StepSoundGenerator> supplyGenerator() {
-        return constructor.get();
+    public Optional<StepSoundGenerator> supplyGenerator(LivingEntity entity, SoundEngine engine) {
+        return constructor.apply(entity, engine);
     }
 
     public Component getOptionName() {
@@ -49,10 +52,6 @@ public enum Locomotion {
 
     public Component getOptionTooltip() {
         return Component.translatable(translationKey + ".tooltip");
-    }
-
-    public String getDisplayName() {
-        return I18n.get("pf.stance", I18n.get(translationKey));
     }
 
     public static Locomotion byName(String name) {

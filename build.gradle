@@ -1,7 +1,6 @@
 plugins {
     id 'java-library'
     id 'dev.architectury.loom' version '1.4.+'
-    id 'org.ajoberstar.reckon' version '0.13.0'
 }
 
 java {
@@ -14,6 +13,7 @@ java {
 group = project.group
 description = project.displayname
 base.archivesName = project.name
+version = '1.20.1-1.10.1'
 
 loom {
     mixin.defaultRefmapName = 'presencefootsteps.mixin.refmap.json'
@@ -25,21 +25,11 @@ loom {
     silentMojangMappingsLicense()
 }
 
-reckon {
-    scopeFromProp()
-    stageFromProp('beta', 'rc', 'final')
-}
-
-repositories {
-    maven { name 'minelp'; url 'https://repo.minelittlepony-mod.com/maven/snapshot' }
-    maven { name 'minelp-release'; url 'https://repo.minelittlepony-mod.com/maven/release' }
-}
-
 dependencies {
     minecraft "com.mojang:minecraft:1.20.1"
     mappings loom.officialMojangMappings()
 
-    forge "net.minecraftforge:forge:1.20.1-47.2.19"
+    forge "net.minecraftforge:forge:1.20.1-47.4.0"
 }
 
 tasks.named('processResources', ProcessResources) {

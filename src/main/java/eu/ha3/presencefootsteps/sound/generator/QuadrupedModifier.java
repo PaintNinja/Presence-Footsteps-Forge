@@ -1,8 +1,9 @@
 package eu.ha3.presencefootsteps.sound.generator;
 
 import java.util.Random;
-import net.minecraft.world.entity.LivingEntity;
+
 import eu.ha3.presencefootsteps.sound.State;
+import net.minecraft.world.entity.LivingEntity;
 
 public class QuadrupedModifier extends Modifier<TerrestrialStepSoundGenerator> {
     //private static final int STEPPING_FUNCTION = 2;
@@ -22,7 +23,7 @@ public class QuadrupedModifier extends Modifier<TerrestrialStepSoundGenerator> {
         hoof = (hoof + 1) % 3;
 
         if (event == State.WALK) {
-            generator.produceStep(ply, event);
+            generator.produceStep(event);
         }
     }
 

@@ -1,62 +1,93 @@
 package eu.ha3.presencefootsteps.world;
 
 import eu.ha3.presencefootsteps.compat.ContraptionCollidable;
-import eu.ha3.presencefootsteps.sound.Isolator;
-import eu.ha3.presencefootsteps.sound.Options;
-import eu.ha3.presencefootsteps.sound.State;
+import eu.ha3.presencefootsteps.sound.SoundEngine;
 import eu.ha3.presencefootsteps.util.PlayerUtil;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
-import java.util.List;
-import java.util.Locale;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 public class PFSolver implements Solver {
-    private static final Logger logger = LogManager.getLogger("PFSolver");
-
     private static final double TRAP_DOOR_OFFSET = 0.1;
 
-    private final Isolator isolator;
+    private final SoundEngine engine;
 
-    public PFSolver(Isolator isolator) {
-        this.isolator = isolator;
+    private long lastUpdateTime;
+    private final Long2ObjectOpenHashMap<Association> associationCache = new Long2ObjectOpenHashMap<>();
+
+    public PFSolver(SoundEngine engine) {
+        this.engine = engine;
+    }
+
+    private BlockState getBlockStateAt(Entity entity, BlockPos pos) {
+        Level world = entity.level();
+        BlockState state = world.getBlockState(pos);
+
+        if (state.isAir() && (entity instanceof ContraptionCollidable collidable)) {
+            state = collidable.getCollidedStateAt(pos);
+        }
+
+        return state.getAppearance(world, pos, Direction.UP, state, pos);
+    }
+
+    private AABB getCollider(Entity player) {
+        AABB collider = player.getBoundingBox();
+        // normalize to the bottom of the block
+        // so we can detect carpets on top of fences
+        collider = collider.move(0, -(collider.minY - Math.floor(collider.minY)), 0);
+
+        double expansionRatio = 0.1;
+
+        // add buffer
+        collider = collider.inflate(expansionRatio);
+        if (player.isSprinting()) {
+            collider = collider.inflate(0.3, 0.5, 0.3);
+        }
+        return collider;
+    }
+
+    private boolean checkCollision(Level world, BlockState state, BlockPos pos, AABB collider) {
+        VoxelShape shape = state.getCollisionShape(world, pos);
+        if (shape.isEmpty()) {
+            shape = state.getShape(world, pos);
+        }
+        return shape.isEmpty() || shape.bounds().move(pos).intersects(collider);
     }
 
     @Override
-    public boolean playAssociation(LivingEntity ply, Association assos, State eventType) {
-        if (!assos.isResult()) {
-            return false;
+    public Association findAssociation(AssociationPool associations, LivingEntity ply, BlockPos pos, String strategy) {
+        if (!MESSY_FOLIAGE_STRATEGY.equals(strategy)) {
+            return Association.NOT_EMITTER;
         }
 
-        if (!assos.isNotEmitter()) {
-            assos = assos.at(ply);
+        pos = pos.above();
+        BlockState above = getBlockStateAt(ply, pos);
 
-            if (assos.hasAssociation()) {
-                isolator.getAcoustics().playAcoustic(assos, eventType, Options.EMPTY);
-            } else {
-                isolator.getStepPlayer().playStep(assos);
-            }
+        SoundsKey foliage = engine.getIsolator().blocks().getAssociation(above, Substrates.FOLIAGE);
+
+        // we discard the normal block association, and mark the foliage as detected
+        if (foliage.isEmitter() && engine.getIsolator().blocks().getAssociation(above, Substrates.MESSY) == SoundsKey.MESSY_GROUND) {
+            return Association.of(above, pos, ply, SoundsKey.NON_EMITTER, SoundsKey.NON_EMITTER, foliage);
         }
 
-        return true;
+        return Association.NOT_EMITTER;
     }
 
     @Override
-    public Association findAssociation(LivingEntity ply, double verticalOffsetAsMinus, boolean isRightFoot) {
+    public Association findAssociation(AssociationPool associations, LivingEntity ply, double verticalOffsetAsMinus, boolean isRightFoot) {
 
         double rot = Math.toRadians(Mth.wrapDegrees(ply.getYRot()));
 
@@ -72,253 +103,194 @@ public class PFSolver implements Solver {
             pos.z + Math.sin(rot) * feetDistanceToCenter
         );
 
-        if (feetDistanceToCenter > 1) {
-            for (BlockPos underfootPos : BlockPos.withinManhattan(footPos, (int)feetDistanceToCenter, 2, (int)feetDistanceToCenter)) {
-                Association assos = findAssociation(ply, underfootPos);
-                if (assos.hasAssociation()) {
-                    return assos;
-                }
-            }
-        }
-
-        return findAssociation(ply, footPos);
-    }
-
-    private Association findAssociation(Entity player, BlockPos pos) {
-
-        if (!(player instanceof RemotePlayer)) {
-            Vec3 vel = player.getDeltaMovement();
+        if (!(ply instanceof RemotePlayer)) {
+            Vec3 vel = ply.getDeltaMovement();
 
             if (vel.lengthSqr() != 0 && Math.abs(vel.y) < 0.004) {
                 return Association.NOT_EMITTER; // Don't play sounds on every tiny bounce
             }
         }
 
-        AABB collider = player.getBoundingBox();
-        // normalize to the bottom of the block
-        // so we can detect carpets on top of fences
-        collider = collider.move(0, -(collider.minY - Math.floor(collider.minY)), 0);
-
-        double expansionRatio = 0.1;
-
-        // add buffer
-        collider = collider.inflate(expansionRatio);
-        if (player.isSprinting()) {
-            collider = collider.inflate(0.3, 0.5, 0.3);
+        long time = ply.level().getGameTime();
+        if (time != lastUpdateTime) {
+            lastUpdateTime = time;
+            associationCache.clear();
         }
 
-        Association worked = findAssociation(player, pos, collider);
-
-        // If it didn't work, the player has walked over the air on the border of a block.
-        // ------ ------ --> z
-        // | o | < player is here
-        // wool | air |
-        // ------ ------
-        // |
-        // V z
-        if (!worked.isNull()) {
-            return worked;
+        Association cached = associationCache.get(footPos.asLong());
+        if (cached != null) {
+            return cached;
         }
 
-        // Create a trigo. mark contained inside the block the player is over
-        double xdang = (player.getX() - pos.getX()) * 2 - 1;
-        double zdang = (player.getZ() - pos.getZ()) * 2 - 1;
-        // -1 0 1
-        // ------- -1
-        // | o |
-        // | + | 0 --> x
-        // | |
-        // ------- 1
-        // |
-        // V z
+        AABB collider = getCollider(ply);
 
-        // If the player is at the edge of that
-        if (Math.max(Math.abs(xdang), Math.abs(zdang)) <= 0.2f) {
-            return worked;
-        }
-        // Find the maximum absolute value of X or Z
-        boolean isXdangMax = Math.abs(xdang) > Math.abs(zdang);
-        // --------------------- ^ maxofZ-
-        // | . . |
-        // | . . |
-        // | o . . |
-        // | . . |
-        // | . |
-        // < maxofX- maxofX+ >
-        // Take the maximum border to produce the sound
-        if (isXdangMax) { // If we are in the positive border, add 1, else subtract 1
-            worked = findAssociation(player, pos.east(xdang > 0 ? 1 : -1), collider);
-        } else {
-            worked = findAssociation(player, pos.south(zdang > 0 ? 1 : -1), collider);
-        }
+        BlockPos.MutableBlockPos mutableFootPos = footPos.mutable();
 
-        // If that didn't work, then maybe the footstep hit in the
-        // direction of walking
-        // Try with the other closest block
-        if (!worked.isNull()) {
-            return worked;
-        }
-
-        // Take the maximum direction and try with the orthogonal direction of it
-        if (isXdangMax) {
-            return findAssociation(player, pos.south(zdang > 0 ? 1 : -1), collider);
-        }
-
-        return findAssociation(player, pos.east(xdang > 0 ? 1 : -1), collider);
-    }
-
-    private String findForGolem(Level world, BlockPos pos, String substrate) {
-        List<Entity> golems = world.getEntitiesOfClass(Entity.class, new AABB(pos).inflate(0.5, 0, 0.5), e -> !(e instanceof Player));
-
-        if (!golems.isEmpty()) {
-            String golem = isolator.getGolemMap().getAssociation(golems.get(0).getType(), substrate);
-
-            if (Emitter.isEmitter(golem)) {
-                logger.debug("Golem detected: " + golem);
-
-                return golem;
+        if (feetDistanceToCenter > 1) {
+            for (BlockPos underfootPos : BlockPos.withinManhattan(footPos, (int)feetDistanceToCenter, 2, (int)feetDistanceToCenter)) {
+                mutableFootPos.set(underfootPos);
+                Association assos = findAssociation(associations, ply, collider, underfootPos, mutableFootPos);
+                if (assos.isResult()) {
+                    associationCache.put(footPos.asLong(), assos);
+                    return assos;
+                }
             }
         }
 
-        return Emitter.UNASSIGNED;
+        Association assos = findAssociation(associations, ply, collider, footPos, mutableFootPos);
+        associationCache.put(footPos.asLong(), assos);
+        return assos;
     }
 
-    private BlockState getBlockStateAt(Entity entity, BlockPos pos) {
-        Level world = entity.level();
-        BlockState state = world.getBlockState(pos);
+    @SuppressWarnings("deprecation")
+    private Association findAssociation(AssociationPool associations, LivingEntity player, AABB collider, BlockPos originalFootPos, BlockPos.MutableBlockPos pos) {
+        Association association;
 
-        if (state.isAir() && (entity instanceof ContraptionCollidable collidable)) {
-            state = collidable.getCollidedStateAt(pos);
+        if (engine.getConfig().isVisualiserRunning()) {
+            for (int i = 0; i < 10; i++) {
+                player.level().addParticle(ParticleTypes.DOLPHIN,
+                    pos.getX() + 0.5,
+                    pos.getY() + 1,
+                    pos.getZ() + 0.5, 0, 0, 0);
+            }
         }
-        return state;
+
+        if ((association = findAssociation(associations, player, pos, collider)).isResult()) {
+            if (!association.state().liquid()) {
+                if (engine.getConfig().isVisualiserRunning()) {
+                    player.level().addParticle(ParticleTypes.CLOUD,
+                            association.pos().getX() + 0.5,
+                            association.pos().getY() + 0.9,
+                            association.pos().getZ() + 0.5, 0, 0, 0);
+                }
+                return association;
+            }
+        }
+
+        double radius = 0.4;
+        int[] xValues = new int[] {
+                Mth.floor(collider.min(Axis.X) - radius),
+                pos.getX(),
+                Mth.floor(collider.max(Axis.X) + radius)
+        };
+        int[] zValues = new int[] {
+                Mth.floor(collider.min(Axis.Z) - radius),
+                pos.getZ(),
+                Mth.floor(collider.max(Axis.Z) + radius)
+        };
+
+        for (int x : xValues) {
+            for (int z : zValues) {
+                if (x != originalFootPos.getX() || z != originalFootPos.getZ()) {
+                    pos.set(x, originalFootPos.getY(), z);
+                    if (engine.getConfig().isVisualiserRunning()) {
+                        for (int i = 0; i < 10; i++) {
+                            player.level().addParticle(ParticleTypes.DOLPHIN,
+                                pos.getX() + 0.5,
+                                pos.getY() + 1,
+                                pos.getZ() + 0.5, 0, 0, 0);
+                        }
+                    }
+                    if ((association = findAssociation(associations, player, pos, collider)).isResult()) {
+                        if (!association.state().liquid()) {
+                            if (engine.getConfig().isVisualiserRunning()) {
+                                player.level().addParticle(ParticleTypes.CLOUD,
+                                        association.pos().getX() + 0.5,
+                                        association.pos().getY() + 0.9,
+                                        association.pos().getZ() + 0.5, 0, 0, 0);
+                            }
+                            return association;
+                        }
+                    }
+                }
+            }
+        }
+        pos.set(originalFootPos);
+
+        BlockState state = getBlockStateAt(player, pos);
+
+        if (state.liquid()) {
+            if (state.getFluidState().is(FluidTags.LAVA)) {
+                return Association.of(state, pos.below(), player, SoundsKey.LAVAFINE, SoundsKey.NON_EMITTER, SoundsKey.NON_EMITTER);
+            }
+            return Association.of(state, pos.below(), player, SoundsKey.WATERFINE, SoundsKey.NON_EMITTER, SoundsKey.NON_EMITTER);
+        }
+
+        return association;
     }
 
-    private Association findAssociation(Entity entity, BlockPos pos, AABB collider) {
-        BlockState in = getBlockStateAt(entity, pos);
+    private Association findAssociation(AssociationPool associations, LivingEntity entity, BlockPos.MutableBlockPos pos, AABB collider) {
+        associations.reset();
+        BlockState target = getBlockStateAt(entity, pos);
 
-        BlockPos up = pos.above();
-        BlockState above = getBlockStateAt(entity, up);
         // Try to see if the block above is a carpet...
+        pos.move(Direction.UP);
+        final boolean hasRain = entity.level().isRainingAt(pos);
+        BlockState carpet = getBlockStateAt(entity, pos);
+        VoxelShape shape = carpet.getShape(entity.level(), pos);
+        boolean isValidCarpet = !shape.isEmpty() && shape.max(Axis.Y) < 0.3F;
+        SoundsKey association = SoundsKey.UNASSIGNED;
+        SoundsKey foliage = SoundsKey.UNASSIGNED;
+        SoundsKey wetAssociation = SoundsKey.UNASSIGNED;
 
-        String association = findForGolem(entity.level(), up, Lookup.CARPET_SUBSTRATE);
-        boolean wasGolem = false;
-        String wetAssociation = Emitter.NOT_EMITTER;
-
-        if (!Emitter.isEmitter(association)) {
-            association = isolator.getBlockMap().getAssociation(above, Lookup.CARPET_SUBSTRATE);
+        if (isValidCarpet && (association = associations.get(pos, carpet, Substrates.CARPET)).isEmitter() && !association.isSilent()) {
+            target = carpet;
+            // reference frame moved up by 1
         } else {
-            wasGolem = true;
-        }
-
-        if (Emitter.isEmitter(association)) {
-            logger.debug("Carpet detected: " + association);
-            pos = up;
-            in = above;
-        } else {
+            association = SoundsKey.UNASSIGNED;
+            pos.move(Direction.DOWN);
             // This condition implies that if the carpet is NOT_EMITTER, solving will
             // CONTINUE with the actual block surface the player is walking on
-                              // check the height of the block. If it's something very short, like a carpet, also look through it
-            if (in.isAir() || in.getCollisionShape(entity.level(), pos).max(Axis.Y) < 0.3F) {
-                BlockPos down = pos.below();
-                BlockState below = getBlockStateAt(entity, down);
+            if (target.isAir()) {
+                pos.move(Direction.DOWN);
+                BlockState fence = getBlockStateAt(entity, pos);
 
-                association = isolator.getBlockMap().getAssociation(below, Lookup.FENCE_SUBSTRATE);
-
-                if (Emitter.isResult(association)) {
-                    logger.debug("Fence detected: " + association);
-                    pos = down;
-                    in = below;
+                // Only check fences if we're actually touching them
+                if (checkCollision(entity.level(), fence, pos, collider)) {
+                    if ((association = associations.get(pos, fence, Substrates.FENCE)).isResult()) {
+                        carpet = target;
+                        target = fence;
+                        // reference frame moved down by 1
+                    } else {
+                        pos.move(Direction.UP);
+                    }
                 }
             }
 
-            VoxelShape shape = in.getCollisionShape(entity.level(), pos);
-            if (shape.isEmpty()) {
-                shape = in.getShape(entity.level(), pos);
-            }
-            if (!shape.isEmpty() && !shape.bounds().move(pos).intersects(collider)) {
-                logger.debug("Skipping due to hitbox miss");
-                return Association.NOT_EMITTER;
+            if (!association.isResult()) {
+                association = associations.get(pos, target, Substrates.DEFAULT);
             }
 
-            if (!Emitter.isResult(association)) {
-                association = findForGolem(entity.level(), pos, Lookup.EMPTY_SUBSTRATE);
-
-                if (!Emitter.isEmitter(association)) {
-                    association = isolator.getBlockMap().getAssociation(in, Lookup.EMPTY_SUBSTRATE);
-                } else {
-                    wasGolem = true;
-                }
-            }
-
-            if (Emitter.isEmitter(association)) {
-                // This condition implies that foliage over a NOT_EMITTER block CANNOT PLAY
-                // This block most not be executed if the association is a carpet
-                String foliage = isolator.getBlockMap().getAssociation(above, Lookup.FOLIAGE_SUBSTRATE);
-
-                if (Emitter.isEmitter(foliage)) {
-                    logger.debug("Foliage detected: " + foliage);
-                    association += "," + foliage;
+            if (engine.getConfig().foliageSoundsVolume.get() > 0) {
+                if (entity.getItemBySlot(EquipmentSlot.FEET).isEmpty() || entity.isSprinting()) {
+                    if (association.isEmitter() && carpet.getCollisionShape(entity.level(), pos).isEmpty()) {
+                        // This condition implies that foliage over a NOT_EMITTER block CANNOT PLAY
+                        // This block must not be executed if the association is a carpet
+                        pos.move(Direction.UP);
+                        foliage = associations.get(pos, carpet, Substrates.FOLIAGE);
+                        pos.move(Direction.DOWN);
+                    }
                 }
             }
         }
 
-        if (Emitter.isEmitter(association) && (entity.level().isRainingAt(up) || (!wasGolem && (in.getFluidState().is(FluidTags.WATER) || above.getFluidState().is(FluidTags.WATER))))) {
+        // Check collision against small blocks
+        if (association.isResult() && !checkCollision(entity.level(), target, pos, collider)) {
+            association = SoundsKey.UNASSIGNED;
+        }
+
+        if (association.isEmitter() && (hasRain
+                || (!associations.wasLastMatchGolem() && (
+                   (target.getFluidState().is(FluidTags.WATER) && !target.isFaceSturdy(entity.level(), pos, Direction.UP))
+                || (carpet.getFluidState().is(FluidTags.WATER) && !carpet.isFaceSturdy(entity.level(), pos, Direction.UP))
+        )))) {
             // Only if the block is open to the sky during rain
             // or the block is submerged
             // or the block is waterlogged
             // then append the wet effect to footsteps
-            String wet = isolator.getBlockMap().getAssociation(in, Lookup.WET_SUBSTRATE);
-
-            if (Emitter.isEmitter(wet)) {
-                logger.debug("Wet block detected: " + wet);
-                wetAssociation = wet;
-            }
+            wetAssociation = associations.get(pos, target, Substrates.WET);
         }
 
-        // Player has stepped on a non-emitter block as defined in the blockmap
-        if (Emitter.isNonEmitter(association) && Emitter.isNonEmitter(wetAssociation)) {
-            return Association.NOT_EMITTER;
-        }
-
-        if (Emitter.isResult(association)) {
-            return new Association(in, pos).withDry(association).withWet(wetAssociation);
-        }
-
-        if (in.isAir()) {
-            return Association.NOT_EMITTER;
-        }
-
-        // Check for primitive in register
-        SoundType sounds = in.getSoundType();
-        String substrate = String.format(Locale.ENGLISH, "%.2f_%.2f", sounds.volume, sounds.pitch);
-        String primitive = isolator.getPrimitiveMap().getAssociation(sounds, substrate);
-
-        if (Emitter.isResult(primitive)) {
-            return new Association(in, pos).withDry(primitive).withWet(wetAssociation);
-        }
-
-        return Association.NOT_EMITTER;
-    }
-
-    @Override
-    public Association findAssociation(LivingEntity ply, BlockPos pos, String strategy) {
-        if (!MESSY_FOLIAGE_STRATEGY.equals(strategy)) {
-            return Association.NOT_EMITTER;
-        }
-
-        BlockState above = getBlockStateAt(ply, pos.above());
-
-        String foliage = isolator.getBlockMap().getAssociation(above, Lookup.FOLIAGE_SUBSTRATE);
-
-        if (!Emitter.isEmitter(foliage)) {
-            return Association.NOT_EMITTER;
-        }
-
-        // we discard the normal block association, and mark the foliage as detected
-        if (Emitter.MESSY_GROUND.equals(isolator.getBlockMap().getAssociation(above, Lookup.MESSY_SUBSTRATE))) {
-            return new Association(above, pos.above()).withDry(foliage);
-        }
-
-        return Association.NOT_EMITTER;
+        return Association.of(target, pos, entity, association, wetAssociation, foliage);
     }
 }

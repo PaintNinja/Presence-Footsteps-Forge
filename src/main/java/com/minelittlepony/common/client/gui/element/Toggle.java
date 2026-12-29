@@ -1,0 +1,90 @@
+package com.minelittlepony.common.client.gui.element;
+
+import org.jetbrains.annotations.NotNull;
+
+import com.minelittlepony.common.client.gui.IField;
+import com.minelittlepony.common.client.gui.dimension.Bounds;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+
+/**
+ * Implements a toggle (switch) element with two states (ON/OFF).
+ *
+ * @author     Sollace
+ */
+public class Toggle extends Button implements IField<Boolean, Toggle> {
+
+    private boolean on;
+
+    @NotNull
+    private IChangeCallback<Boolean> action = IChangeCallback::none;
+
+    public Toggle(int x, int y, boolean value) {
+        super(x, y, 30, 15);
+
+        on = value;
+    }
+
+    @Override
+    public Toggle onChange(@NotNull IChangeCallback<Boolean> action) {
+        this.action = action;
+        return this;
+    }
+
+    @Override
+    public Boolean getValue() {
+        return on;
+    }
+
+    @Override
+    public Toggle setValue(Boolean value) {
+        if (value != on) {
+            on = action.perform(value);
+        }
+
+        return this;
+    }
+
+    @Override
+    public Bounds getBounds() {
+        Bounds bounds = super.getBounds();
+
+        // The text label sits outside the bounds of the main toggle widget,
+        // so we have to include that in our calculations.
+        Component label = getStyle().getText();
+        int labelWidth = Minecraft.getInstance().font.width(label);
+
+        bounds.width = labelWidth > 0 ? Math.max(bounds.width, width + 10 + labelWidth) : width;
+
+        return bounds;
+    }
+
+    @Override
+    public void onPress() {
+        super.onPress();
+        setValue(!on);
+    }
+
+    @Override
+    protected void renderBackground(GuiGraphics context, Minecraft mc, int mouseX, int mouseY) {
+        int i = super.getTextureY();
+        int sliderX = getX() + (on ? 1 : 0) * (width - 8);
+
+        renderButtonBlit(context, sliderX, getY(), i, 8, height);
+    }
+
+    @Override
+    protected void renderForground(GuiGraphics context, Minecraft mc, int mouseX, int mouseY, int foreColor) {
+        int textY = getY() + mc.font.lineHeight / 2;
+        int textX = getX() + width + 10;
+
+        drawLabel(context, getStyle().getText(), textX, textY, foreColor, 0);
+    }
+
+    @Override
+    protected int getTextureY() {
+        return 46;
+    }
+}

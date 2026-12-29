@@ -16,4 +16,4 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-rootProject.name = 'PresenceFootsteps'
+rootProject.name = 'PresenceFootstepsForge'

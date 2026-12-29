@@ -1,28 +1,36 @@
 package eu.ha3.presencefootsteps;
 
 import java.nio.file.Path;
-import net.minecraft.CrashReportCategory;
-import net.minecraft.util.Mth;
+
 import eu.ha3.presencefootsteps.config.EntitySelector;
 import eu.ha3.presencefootsteps.config.JsonFile;
+import eu.ha3.presencefootsteps.config.VolumeOption;
 import eu.ha3.presencefootsteps.sound.generator.Locomotion;
+import net.minecraft.CrashReportCategory;
+import net.minecraft.util.Mth;
 
 public class PFConfig extends JsonFile {
 
     private int volume = 70;
 
-    private int clientPlayerVolume = 100;
-    private int otherPlayerVolume = 100;
-    private int runningVolumeIncrease = 0;
-    private int wetSoundsVolume = 50;
+    public VolumeOption clientPlayerVolume = new VolumeOption(this, 100);
+    public VolumeOption otherPlayerVolume = new VolumeOption(this, 100);
+    public VolumeOption hostileEntitiesVolume = new VolumeOption(this, 100);
+    public VolumeOption passiveEntitiesVolume = new VolumeOption(this, 100);
+    public int runningVolumeIncrease = 0;
+    public VolumeOption wetSoundsVolume = new VolumeOption(this, 50);
+    public VolumeOption foliageSoundsVolume = new VolumeOption(this, 100);
+
     private int maxSteppingEntities = 50;
 
-    private String stance = "UNKNOWN";
-
+    private boolean disabled = false;
     private boolean multiplayer = true;
-
     private boolean global = true;
+    private boolean footwear = true;
+    private boolean visualiser = false;
+    private boolean exclusive = false;
 
+    private Locomotion stance = Locomotion.NONE;
     private EntitySelector targetEntities = EntitySelector.ALL;
 
     private transient final PresenceFootsteps pf;
@@ -40,7 +48,7 @@ public class PFConfig extends JsonFile {
     }
 
     public EntitySelector cycleTargetSelector() {
-        targetEntities = EntitySelector.VALUES[(targetEntities.ordinal() + 1) % EntitySelector.VALUES.length];
+        targetEntities = EntitySelector.VALUES[(getEntitySelector().ordinal() + 1) % EntitySelector.VALUES.length];
 
         save();
 
@@ -48,59 +56,84 @@ public class PFConfig extends JsonFile {
     }
 
     public Locomotion setLocomotion(Locomotion loco) {
-
         if (loco != getLocomotion()) {
-            stance = loco.name();
+            stance = loco;
             save();
 
-            pf.engine.reload();
+            pf.getEngine().reload();
         }
 
         return loco;
     }
 
+    public boolean isVisualiserRunning() {
+        return visualiser;
+    }
+
     public Locomotion getLocomotion() {
-        return Locomotion.byName(stance);
+        return stance == null ? Locomotion.NONE : stance;
     }
 
     public EntitySelector getEntitySelector() {
-        return targetEntities;
+        return targetEntities == null ? EntitySelector.ALL : targetEntities;
     }
 
-    public boolean getEnabledGlobal() {
-        return global && getEnabled();
+    public boolean getEnabledFootwear() {
+        return footwear;
+    }
+
+    public boolean toggleFootwear() {
+        footwear = !footwear;
+        save();
+        return footwear;
+    }
+
+    public boolean isExclusiveMode() {
+        return exclusive;
+    }
+
+    public boolean toggleExclusiveMode() {
+        exclusive = !exclusive;
+        save();
+        return exclusive;
     }
 
     public boolean getEnabledMP() {
-        return multiplayer && getEnabled();
+        return multiplayer;
     }
 
     public int getMaxSteppingEntities() {
         return Math.max(1, maxSteppingEntities);
     }
 
+    public boolean toggleDisabled() {
+        disabled = !disabled;
+        save();
+        pf.onEnabledStateChange(!disabled);
+        return disabled;
+    }
+
+    public boolean setDisabled(boolean disabled) {
+        if (disabled != this.disabled) {
+            toggleDisabled();
+        }
+        return disabled;
+    }
+
+    public boolean getDisabled() {
+        return disabled;
+    }
+
     public boolean getEnabled() {
-        return getGlobalVolume() > 0;
+        return !disabled && getGlobalVolume() > 0;
     }
 
     public int getGlobalVolume() {
         return Mth.clamp(volume, 0, 100);
     }
 
-    public int getClientPlayerVolume() {
-        return Mth.clamp(clientPlayerVolume, 0, 100);
-    }
-
-    public int getOtherPlayerVolume() {
-        return Mth.clamp(otherPlayerVolume, 0, 100);
-    }
-
     public int getRunningVolumeIncrease() {
         return Mth.clamp(runningVolumeIncrease, -100, 100);
-    }
-
-    public int getWetSoundsVolume() {
-        return Mth.clamp(wetSoundsVolume, 0, 100);
     }
 
     public float setGlobalVolume(float volume) {
@@ -113,30 +146,11 @@ public class PFConfig extends JsonFile {
             save();
 
             if (getEnabled() != wasEnabled) {
-                pf.engine.reload();
+                pf.onEnabledStateChange(getEnabled());
             }
         }
 
         return getGlobalVolume();
-    }
-
-    public float setClientPlayerVolume(float volume) {
-        clientPlayerVolume = volumeScaleToInt(volume);
-        save();
-        return getClientPlayerVolume();
-    }
-
-    public float setOtherPlayerVolume(float volume) {
-        otherPlayerVolume = volumeScaleToInt(volume);
-        save();
-        return getOtherPlayerVolume();
-    }
-
-    public float setWetSoundsVolume(float volume) {
-        wetSoundsVolume = volumeScaleToInt(volume);
-        save();
-        return getWetSoundsVolume();
-
     }
 
     public float setRunningVolumeIncrease(float volume) {
@@ -146,8 +160,10 @@ public class PFConfig extends JsonFile {
     }
 
     public void populateCrashReport(CrashReportCategory section) {
-        section.setDetail("PF Global Volume", volume);
-        section.setDetail("PF User's Selected Stance", stance + " (" + getLocomotion() + ")");
+        section.setDetail("Disabled", getDisabled());
+        section.setDetail("Global Volume", volume);
+        section.setDetail("User's Selected Stance", getLocomotion());
+        section.setDetail("Target Selector", getEntitySelector());
         section.setDetail("Enabled Global", global);
         section.setDetail("Enabled Multiplayer", multiplayer);
     }

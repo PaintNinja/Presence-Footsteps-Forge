@@ -1,55 +1,42 @@
 package eu.ha3.presencefootsteps.world;
 
-import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import java.io.IOException;
 import java.util.Map;
-import java.util.Set;
+
+import eu.ha3.presencefootsteps.util.JsonObjectWriter;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.SoundType;
 
-public class GolemLookup implements Lookup<EntityType<?>> {
-    private final Map<String, Map<ResourceLocation, String>> substrates = new Object2ObjectLinkedOpenHashMap<>();
-
+public class GolemLookup extends AbstractSubstrateLookup<EntityType<?>> {
     @Override
-    public String getAssociation(EntityType<?> key, String substrate) {
-        Map<ResourceLocation, String> primitives = substrates.get(substrate);
-
-        if (primitives == null) {
-            // Check for default
-            primitives = substrates.get(EMPTY_SUBSTRATE);
-        }
-
-        if (primitives == null) {
-            return Emitter.UNASSIGNED;
-        }
-
-        return primitives.getOrDefault(EntityType.getKey(key), Emitter.UNASSIGNED);
+    public SoundsKey getAssociation(EntityType<?> key, String substrate) {
+        return getSubstrateMap(getId(key), substrate).getOrDefault(EntityType.getKey(key), SoundsKey.UNASSIGNED);
     }
 
     @Override
-    public Set<String> getSubstrates() {
-        return substrates.keySet();
+    protected ResourceLocation getId(EntityType<?> key) {
+        return EntityType.getKey(key);
     }
 
     @Override
-    public void add(String key, String value) {
-        final String[] split = key.trim().split("@");
-        final String primitive = split[0];
-        final String substrate = split.length > 1 ? split[1] : EMPTY_SUBSTRATE;
-
-        substrates
-            .computeIfAbsent(substrate, s -> new Object2ObjectLinkedOpenHashMap<>())
-            .put(new ResourceLocation(primitive), value);
-    }
-
-    @Override
-    public boolean contains(EntityType<?> key) {
-        final ResourceLocation primitive = EntityType.getKey(key);
-
-        for (Map<ResourceLocation, String> primitives : substrates.values()) {
-            if (primitives.containsKey(primitive)) {
-                return true;
+    public void writeToReport(boolean full, JsonObjectWriter writer, Map<String, SoundType> groups) throws IOException {
+        writer.each(BuiltInRegistries.ENTITY_TYPE, type -> {
+            if (full || !contains(type)) {
+                writer.object(EntityType.getKey(type).toString(), () -> {
+                    writer.object("associations", () -> {
+                        getSubstrates().forEach(substrate -> {
+                            try {
+                                SoundsKey association = getAssociation(type, substrate);
+                                if (association.isResult()) {
+                                    writer.field(substrate, association.raw());
+                                }
+                            } catch (IOException ignore) {}
+                        });
+                    });
+                });
             }
-        }
-        return false;
+        });
     }
 }

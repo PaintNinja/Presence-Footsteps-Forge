@@ -1,10 +1,12 @@
 package eu.ha3.presencefootsteps.util;
 
+import java.io.IOException;
 import java.util.Random;
-import net.minecraft.util.GsonHelper;
+
 import com.google.gson.JsonObject;
 
 import eu.ha3.presencefootsteps.sound.Options;
+import net.minecraft.util.GsonHelper;
 
 public record Period(long min, long max) implements Options {
     public static final Period ZERO = new Period(0, 0);
@@ -34,6 +36,17 @@ public record Period(long min, long max) implements Options {
 
     public float on(float value) {
         return MathUtil.between(min, max, value);
+    }
+
+    public void write(JsonObjectWriter writer) throws IOException {
+        if (min == max) {
+            writer.writer().value(min);
+        } else {
+            writer.object(() -> {
+                writer.field("min", min);
+                writer.field("max", max);
+            });
+        }
     }
 
     @Override

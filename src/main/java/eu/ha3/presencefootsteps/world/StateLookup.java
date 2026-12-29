@@ -1,15 +1,26 @@
 package eu.ha3.presencefootsteps.world;
 
-import eu.ha3.presencefootsteps.PresenceFootsteps;
-import it.unimi.dsi.fastutil.objects.*;
+import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import org.jetbrains.annotations.Nullable;
+
+import eu.ha3.presencefootsteps.PresenceFootsteps;
+import eu.ha3.presencefootsteps.util.JsonObjectWriter;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectSets;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 
@@ -25,18 +36,18 @@ public record StateLookup(Map<String, Bucket> substrates) implements Lookup<Bloc
     }
 
     @Override
-    public String getAssociation(BlockState state, String substrate) {
+    public SoundsKey getAssociation(BlockState state, String substrate) {
         return substrates.getOrDefault(substrate, Bucket.EMPTY).get(state).value;
     }
 
     @Override
     public void add(String key, String value) {
-        if (!Emitter.isResult(value)) {
-            PresenceFootsteps.logger.info("Skipping non-result value " + key + "=" + value);
+        SoundsKey sound = SoundsKey.of(value);
+        if (!sound.isResult()) {
             return;
         }
 
-        Key k = Key.of(key, value);
+        Key k = Key.of(key, sound);
 
         substrates.computeIfAbsent(k.substrate, Bucket.Substrate::new).add(k);
     }
@@ -55,6 +66,61 @@ public record StateLookup(Map<String, Bucket> substrates) implements Lookup<Bloc
         }
 
         return false;
+    }
+
+    @Override
+    public void writeToReport(boolean full, JsonObjectWriter writer, Map<String, SoundType> groups) throws IOException {
+        writer.each(BuiltInRegistries.BLOCK, block -> {
+            BlockState state = block.defaultBlockState();
+
+            var group = block.defaultBlockState().getSoundType();
+            if (group != null && group.getStepSound() != null) {
+                String substrate = String.format(Locale.ENGLISH, "%.2f_%.2f", group.volume, group.pitch);
+                groups.put(group.getStepSound().getLocation().toString() + "@" + substrate, group);
+            }
+
+            if (full || !contains(state)) {
+                writer.object(BuiltInRegistries.BLOCK.getKey(block).toString(), () -> {
+                    writer.field("class", getClassData(state));
+                    writer.field("tags", getTagData(state));
+                    writer.field("sound", getSoundData(group));
+                    writer.object("associations", () -> {
+                        getSubstrates().forEach(substrate -> {
+                            try {
+                                SoundsKey association = getAssociation(state, substrate);
+                                if (association.isResult()) {
+                                    writer.field(substrate, association.raw());
+                                }
+                            } catch (IOException ignore) {}
+                        });
+                    });
+                });
+            }
+        });
+    }
+
+    private String getSoundData(@Nullable SoundType group) {
+        if (group == null) {
+            return "NULL";
+        }
+        if (group.getStepSound() == null) {
+            return "NO_SOUND";
+        }
+        return group.getStepSound().getLocation().getPath();
+    }
+
+    private String getClassData(BlockState state) {
+        @Nullable
+        String canonicalName = state.getBlock().getClass().getCanonicalName();
+        if (canonicalName == null) {
+            return "<anonymous>";
+        }
+
+        return canonicalName;
+    }
+
+    private String getTagData(BlockState state) {
+        return BuiltInRegistries.BLOCK.getTagNames().filter(state::is).map(TagKey::location).map(ResourceLocation::toString).collect(Collectors.joining(","));
     }
 
     private interface Bucket {
@@ -171,14 +237,14 @@ public record StateLookup(Map<String, Bucket> substrates) implements Lookup<Bloc
             ResourceLocation identifier,
             String substrate,
             Set<Attribute> properties,
-            String value,
+            SoundsKey value,
             boolean empty,
             boolean isTag,
             boolean isWildcard
     ) {
-        public static final Key NULL = new Key(new ResourceLocation("air"), "", ObjectSets.emptySet(), Emitter.UNASSIGNED, true, false, false);
+        public static final Key NULL = new Key(new ResourceLocation("air"), "", ObjectSets.emptySet(), SoundsKey.UNASSIGNED, true, false, false);
 
-        public static Key of(String key, String value) {
+        public static Key of(String key, SoundsKey value) {
             final boolean isTag = key.indexOf('#') == 0;
 
             if (isTag) {
@@ -192,7 +258,7 @@ public record StateLookup(Map<String, Bucket> substrates) implements Lookup<Bloc
             if (!isWildcard) {
                 if (id.indexOf('^') > -1) {
                     identifier = new ResourceLocation(id.split("\\^")[0]);
-                    PresenceFootsteps.logger.warn("Metadata entry for " + key + "=" + value + " was ignored");
+                    PresenceFootsteps.logger.warn("Metadata entry for " + key + "=" + value.raw() + " was ignored");
                 } else {
                     identifier = new ResourceLocation(id);
                 }

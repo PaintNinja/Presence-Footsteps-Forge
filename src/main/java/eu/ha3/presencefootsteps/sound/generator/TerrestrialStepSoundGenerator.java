@@ -1,29 +1,29 @@
 package eu.ha3.presencefootsteps.sound.generator;
 
+import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ArmorItem;
 import org.jetbrains.annotations.Nullable;
+import com.google.common.base.MoreObjects;
 
 import eu.ha3.presencefootsteps.config.Variator;
 import eu.ha3.presencefootsteps.mixins.ILivingEntity;
 import eu.ha3.presencefootsteps.sound.State;
-import eu.ha3.presencefootsteps.sound.acoustics.AcousticLibrary;
 import eu.ha3.presencefootsteps.util.PlayerUtil;
-import eu.ha3.presencefootsteps.sound.Isolator;
 import eu.ha3.presencefootsteps.sound.Options;
+import eu.ha3.presencefootsteps.sound.SoundEngine;
 import eu.ha3.presencefootsteps.world.Association;
+import eu.ha3.presencefootsteps.world.AssociationPool;
 import eu.ha3.presencefootsteps.world.Solver;
-import net.minecraft.client.player.RemotePlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
+import eu.ha3.presencefootsteps.world.SoundsKey;
+import eu.ha3.presencefootsteps.world.Substrates;
 
 class TerrestrialStepSoundGenerator implements StepSoundGenerator {
-    // Construct
-    protected Solver solver;
-    protected AcousticLibrary acoustics;
-    protected Variator variator;
-
-    protected final MotionTracker motionTracker = new MotionTracker(this);
-
     // Footsteps
     protected float dmwBase;
     protected float dwmYChange;
@@ -32,6 +32,7 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
     // Airborne
     protected boolean isAirborne;
 
+    protected float lastFallDistance;
     protected float lastReference;
     protected boolean isImmobile;
     protected long timeImmobile;
@@ -50,27 +51,17 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
     private boolean isMessyFoliage;
     private long brushesTime;
 
+    protected final LivingEntity entity;
+    protected final SoundEngine engine;
     private final Modifier<TerrestrialStepSoundGenerator> modifier;
+    protected final MotionTracker motionTracker = new MotionTracker(this);
+    protected final AssociationPool associations;
 
-    private boolean playedSound;
-
-    private int ticksInactive;
-
-
-    public TerrestrialStepSoundGenerator(Modifier<TerrestrialStepSoundGenerator> modifier) {
+    public TerrestrialStepSoundGenerator(LivingEntity entity, SoundEngine engine, Modifier<TerrestrialStepSoundGenerator> modifier) {
+        this.entity = entity;
+        this.engine = engine;
         this.modifier = modifier;
-    }
-
-    @Override
-    public boolean isInactive() {
-        return ticksInactive > 23;
-    }
-
-    @Override
-    public void setIsolator(Isolator isolator) {
-        solver = isolator.getSolver();
-        acoustics = isolator.getAcoustics();
-        variator = isolator.getVariator();
+        this.associations = new AssociationPool(entity, engine);
     }
 
     @Override
@@ -79,33 +70,28 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
     }
 
     @Override
-    public boolean generateFootsteps(LivingEntity ply) {
-        motionTracker.simulateMotionData(ply);
-        playedSound = motionTracker.isStationary();
-        simulateFootsteps(ply);
-        simulateAirborne(ply);
-        simulateBrushes(ply);
-        simulateStationary(ply);
-        if (!playedSound) {
-            ticksInactive++;
-        } else {
-            ticksInactive = 0;
-        }
-        return !isInactive();
+    public void generateFootsteps() {
+        motionTracker.simulateMotionData(entity);
+        simulateFootsteps();
+        simulateAirborne();
+        simulateBrushes();
+        simulateStationary();
+        lastFallDistance = entity.fallDistance;
     }
 
-    protected void simulateStationary(LivingEntity ply) {
-        if (isImmobile && (ply.onGround() || !ply.isUnderWater()) && playbackImmobile()) {
-            Association assos = solver.findAssociation(ply, 0d, isRightFoot);
+    protected void simulateStationary() {
+        if (isImmobile && (entity.onGround() || !entity.isUnderWater()) && playbackImmobile()) {
+            Association assos = associations.findAssociation(0d, isRightFoot);
 
-            if (assos.hasAssociation() || !isImmobile) {
-                playedSound |= solver.playAssociation(ply, assos, State.STAND);
+            if (assos.isResult() && (!assos.isSilent() || !isImmobile)) {
+                playStep(assos, State.STAND);
             }
         }
     }
 
     protected boolean playbackImmobile() {
         long now = System.currentTimeMillis();
+        Variator variator = engine.getIsolator().variator();
         if (now - immobilePlayback > immobileInterval) {
             immobilePlayback = now;
             immobileInterval = (int) Math.floor(
@@ -115,7 +101,7 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
         return false;
     }
 
-    protected boolean updateImmobileState(LivingEntity ply, float reference) {
+    protected boolean updateImmobileState(float reference) {
         float diff = lastReference - reference;
         lastReference = reference;
         if (!isImmobile && diff == 0f) {
@@ -123,14 +109,18 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
             isImmobile = true;
         } else if (isImmobile && diff != 0f) {
             isImmobile = false;
-            return System.currentTimeMillis() - timeImmobile > variator.IMMOBILE_DURATION;
+            return System.currentTimeMillis() - timeImmobile > engine.getIsolator().variator().IMMOBILE_DURATION;
         }
 
         return false;
     }
 
-    protected void simulateFootsteps(LivingEntity ply) {
-        final float distanceReference = ply.moveDist;
+    protected void simulateFootsteps() {
+        if (!(entity instanceof Player)) {
+            entity.moveDist += (float)Math.sqrt(motionTracker.getHorizontalSpeed()) * 0.6f;
+        }
+
+        final float distanceReference = entity.moveDist;
 
         stepThisFrame = false;
 
@@ -146,37 +136,38 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
         if (scalStat != scal < 0.001f) {
             scalStat = !scalStat;
 
-            if (scalStat && variator.PLAY_WANDER && !hasStoppingConditions(ply)) {
-                playedSound |= solver.playAssociation(ply, solver.findAssociation(ply, 0, isRightFoot), State.WANDER);
+            if (scalStat && engine.getIsolator().variator().PLAY_WANDER && !hasStoppingConditions()) {
+                playStep(associations.findAssociation(0, isRightFoot), State.WANDER);
             }
         }
         xMovec = movX;
         zMovec = movZ;
 
         float dwm = distanceReference - dmwBase;
-        boolean immobile = updateImmobileState(ply, distanceReference);
-        if (immobile && !ply.onClimbable()) {
+        boolean immobile = updateImmobileState(distanceReference);
+        if (immobile && !entity.onClimbable()) {
             dwm = 0;
             dmwBase = distanceReference;
         }
 
-        if (ply.onGround() || ply.isUnderWater() || ply.onClimbable()) {
+        if (entity.onGround() || entity.isUnderWater() || entity.onClimbable()) {
             State event = null;
 
             float distance = 0f;
             double verticalOffsetAsMinus = 0f;
+            Variator variator = engine.getIsolator().variator();
 
-            if (ply.onClimbable() && !ply.onGround()) {
+            if (entity.onClimbable() && !entity.onGround()) {
                 distance = variator.DISTANCE_LADDER;
-            } else if (!ply.isUnderWater() && Math.abs(yPosition - ply.getY()) > 0.4) {
+            } else if (!entity.isUnderWater() && Math.abs(yPosition - entity.getY()) > 0.4) {
                 // This ensures this does not get recorded as landing, but as a step
-                if (yPosition < ply.getY()) { // Going upstairs
+                if (yPosition < entity.getY()) { // Going upstairs
                     distance = variator.DISTANCE_STAIR;
-                    event = motionTracker.pickState(ply, State.UP, State.UP_RUN);
-                } else if (!ply.isShiftKeyDown()) { // Going downstairs
+                    event = motionTracker.pickState(entity, State.UP, State.UP_RUN);
+                } else if (!entity.isShiftKeyDown()) { // Going downstairs
                     distance = -1f;
                     verticalOffsetAsMinus = 0f;
-                    event = motionTracker.pickState(ply, State.DOWN, State.DOWN_RUN);
+                    event = motionTracker.pickState(entity, State.DOWN, State.DOWN_RUN);
                 }
 
                 dwmYChange = distanceReference;
@@ -185,48 +176,55 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
             }
 
             if (event == null) {
-                event = motionTracker.pickState(ply, State.WALK, State.RUN);
+                event = motionTracker.pickState(entity, State.WALK, State.RUN);
             }
+
+            // Fix high speed footsteps (i.e. horse riding)
+            if ((entity instanceof AbstractHorse) && motionTracker.getHorizontalSpeed() > 0.1) {
+                distance *= 3;
+            }
+
             distance = modifier.reevaluateDistance(event, distance);
             // if the player is larger than normal, slow down footsteps further
 
-            distance *= ((PlayerUtil.getScale(ply) - 1) * 0.6F) + 1;
+            distance *= ((PlayerUtil.getScale(entity) - 1) * 0.6F) + 1;
 
             if (dwm > distance) {
-                produceStep(ply, event, verticalOffsetAsMinus);
-                modifier.stepped(this, ply, event);
+                produceStep(event, verticalOffsetAsMinus);
+                modifier.stepped(this, entity, event);
                 dmwBase = distanceReference;
             }
         }
 
-        if (ply.onGround()) {
+        if (entity.onGround()) {
             // This fixes an issue where the value is evaluated while the player is between
             // two steps in the air while descending stairs
-            yPosition = ply.getY();
+            yPosition = entity.getY();
         }
     }
 
-    public final void produceStep(LivingEntity ply, @Nullable State event) {
-        produceStep(ply, event, 0d);
+    public final void produceStep(@Nullable State event) {
+        produceStep(event, 0d);
     }
 
-    public final void produceStep(LivingEntity ply, @Nullable State event, double verticalOffsetAsMinus) {
+    public final void produceStep(@Nullable State event, double verticalOffsetAsMinus) {
 
         if (event == null) {
-            event = motionTracker.pickState(ply, State.WALK, State.RUN);
+            event = motionTracker.pickState(entity, State.WALK, State.RUN);
         }
 
-        if (hasStoppingConditions(ply)) {
-            float volume = Math.min(1, (float) ply.getDeltaMovement().length() * 0.35F);
-            Options options = Options.singular("gliding_volume", volume);
-            State state = ply.isUnderWater() ? State.SWIM : event;
+        if (hasStoppingConditions()) {
+            float volume = Math.min(1, (float) entity.getDeltaMovement().length() * 0.35F);
 
-            acoustics.playAcoustic(ply, "_SWIM", state, options);
-
-            playedSound |= solver.playAssociation(ply, solver.findAssociation(ply, ply.blockPosition().below(), Solver.MESSY_FOLIAGE_STRATEGY), event);
+            engine.getIsolator().acoustics().playAcoustic(entity,
+                    entity.isInWater() ? SoundsKey.SWIM_WATER : SoundsKey.SWIM_LAVA,
+                    (entity.isUnderWater() || entity.isEyeInFluid(FluidTags.LAVA)) ? State.SWIM : event,
+                    Options.singular("gliding_volume", volume)
+            );
+            playStep(associations.findAssociation(entity.blockPosition().below(), Solver.MESSY_FOLIAGE_STRATEGY), event);
         } else {
-            if (!ply.isDiscrete() || event.isExtraLoud()) {
-                playedSound |= solver.playAssociation(ply, solver.findAssociation(ply, verticalOffsetAsMinus, isRightFoot), event);
+            if (!entity.isSteppingCarefully() || event.isExtraLoud()) {
+                playStep(associations.findAssociation(verticalOffsetAsMinus, isRightFoot), event);
             }
             isRightFoot = !isRightFoot;
         }
@@ -234,48 +232,49 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
         stepThisFrame = true;
     }
 
-    protected boolean hasStoppingConditions(Entity ply) {
-        return ply.isInWater();
+    protected boolean hasStoppingConditions() {
+        return entity.isInWater() || entity.isInLava();
     }
 
-    protected void simulateAirborne(LivingEntity ply) {
-        if ((ply.onGround() || ply.onClimbable()) == isAirborne) {
+    protected void simulateAirborne() {
+        if ((entity.onGround() || entity.onClimbable()) == isAirborne) {
             isAirborne = !isAirborne;
-            simulateJumpingLanding(ply);
+            simulateJumpingLanding();
         }
     }
 
-    protected boolean isJumping(LivingEntity ply) {
-        return ((ILivingEntity) ply).isJumping();
+    protected boolean isJumping() {
+        return ((ILivingEntity) entity).isJumping();
     }
 
-    protected double getOffsetMinus(LivingEntity ply) {
-        if (ply instanceof RemotePlayer) {
+    protected double getOffsetMinus() {
+        if (entity instanceof RemotePlayer) {
             return 1;
         }
         return 0;
     }
 
-    protected void simulateJumpingLanding(LivingEntity ply) {
-        if (hasStoppingConditions(ply)) {
+    protected void simulateJumpingLanding() {
+        if (hasStoppingConditions()) {
             return;
         }
 
-        if (isAirborne && isJumping(ply)) {
-            simulateJumping(ply);
+        if (isAirborne && isJumping()) {
+            simulateJumping();
         } else if (!isAirborne) {
-            simulateLanding(ply);
+            simulateLanding();
         }
     }
 
-    protected void simulateJumping(LivingEntity ply) {
+    protected void simulateJumping() {
+        Variator variator = engine.getIsolator().variator();
         if (variator.EVENT_ON_JUMP) {
             if (motionTracker.getHorizontalSpeed() < variator.SPEED_TO_JUMP_AS_MULTIFOOT) {
                 // STILL JUMP
-                playMultifoot(ply, getOffsetMinus(ply) + 0.4d, State.WANDER);
+                playMultifoot(getOffsetMinus() + 0.4d, State.WANDER);
                 // 2 - 0.7531999805212d (magic number for vertical offset?)
             } else {
-                playSinglefoot(ply, getOffsetMinus(ply) + 0.4d, State.JUMP, isRightFoot);
+                playSinglefoot(getOffsetMinus() + 0.4d, State.JUMP, isRightFoot);
                 // RUNNING JUMP
                 // Do not toggle foot:
                 // After landing sounds, the first foot will be same as the one used to jump.
@@ -283,64 +282,83 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
         }
     }
 
-    protected void simulateLanding(LivingEntity ply) {
-        if (ply.fallDistance > 0) {
-            if (ply.fallDistance > variator.LAND_HARD_DISTANCE_MIN) {
-                playMultifoot(ply, getOffsetMinus(ply), State.LAND);
+    protected void simulateLanding() {
+        Variator variator = engine.getIsolator().variator();
+
+        if (lastFallDistance > 0) {
+            if (lastFallDistance > variator.LAND_HARD_DISTANCE_MIN) {
+                playMultifoot(getOffsetMinus(), State.LAND);
                 // Always assume the player lands on their two feet
                 // Do not toggle foot:
                 // After landing sounds, the first foot will be same as the one used to jump.
-            } else if (/* !this.stepThisFrame &&*/ !ply.isShiftKeyDown()) {
-                playSinglefoot(ply, getOffsetMinus(ply), motionTracker.pickState(ply, State.CLIMB, State.CLIMB_RUN), isRightFoot);
-                if (!this.stepThisFrame)
+            } else if (!stepThisFrame && !entity.isShiftKeyDown()) {
+                playSinglefoot(getOffsetMinus(), motionTracker.pickState(entity, State.CLIMB, State.CLIMB_RUN), isRightFoot);
+                if (!stepThisFrame) {
                     isRightFoot = !isRightFoot;
+                }
             }
         }
     }
 
-    private void simulateBrushes(LivingEntity ply) {
+    private void simulateBrushes() {
         if (brushesTime > System.currentTimeMillis()) {
             return;
         }
 
         brushesTime = System.currentTimeMillis() + 100;
 
-        if (motionTracker.isStationary() || ply.isShiftKeyDown()) {
+        if (motionTracker.isStationary() || entity.isShiftKeyDown() || !entity.getItemBySlot(EquipmentSlot.FEET).isEmpty()) {
             return;
         }
 
-        Association assos = solver.findAssociation(ply, BlockPos.containing(
-            ply.getX(),
-            ply.getY() - 0.1D - (ply.isPassenger() ? ply.getMyRidingOffset() : 0) - (ply.onGround() ? 0 : 0.25D),
-            ply.getZ()
+        Association assos = associations.findAssociation(BlockPos.containing(
+            entity.getX(),
+            MoreObjects.firstNonNull(entity.getRootVehicle(), entity).getY() - 0.1D - (entity.onGround() ? 0 : 0.25D),
+            entity.getZ()
         ), Solver.MESSY_FOLIAGE_STRATEGY);
 
-        if (!assos.isNull()) {
+        if (!assos.isSilent()) {
             if (!isMessyFoliage) {
                 isMessyFoliage = true;
-                playedSound |= solver.playAssociation(ply, assos, State.WALK);
+                playStep(assos, State.WALK);
             }
         } else if (isMessyFoliage) {
             isMessyFoliage = false;
         }
     }
 
-    protected void playSinglefoot(LivingEntity ply, double verticalOffsetAsMinus, State eventType, boolean foot) {
-        Association assos = solver.findAssociation(ply, verticalOffsetAsMinus, isRightFoot);
+    protected void playStep(Association association, State eventType) {
+        if (engine.getConfig().getEnabledFootwear()) {
+            if (entity.getItemBySlot(EquipmentSlot.FEET).getItem() instanceof ArmorItem bootItem) {
+                SoundsKey bootSound = engine.getIsolator().primitives().getAssociation(bootItem.getEquipSound(), Substrates.DEFAULT);
+                if (bootSound.isEmitter()) {
+                    engine.getIsolator().acoustics().playStep(association, eventType, Options.singular("volume_percentage", 0.5F));
+                    engine.getIsolator().acoustics().playAcoustic(entity, bootSound, eventType, Options.EMPTY);
 
-        if (assos.isNotEmitter()) {
-            assos = solver.findAssociation(ply, verticalOffsetAsMinus + 1, isRightFoot);
+                    return;
+                }
+            }
         }
 
-        playedSound |= solver.playAssociation(ply, assos, eventType);
+        engine.getIsolator().acoustics().playStep(association, eventType, Options.EMPTY);
     }
 
-    protected void playMultifoot(LivingEntity ply, double verticalOffsetAsMinus, State eventType) {
-        // STILL JUMP
-        Association leftFoot = solver.findAssociation(ply, verticalOffsetAsMinus, false);
-        Association rightFoot = solver.findAssociation(ply, verticalOffsetAsMinus, true);
+    protected void playSinglefoot(double verticalOffsetAsMinus, State eventType, boolean foot) {
+        Association assos = associations.findAssociation(verticalOffsetAsMinus, isRightFoot);
 
-        if (leftFoot.dataEquals(rightFoot)) {
+        if (!assos.isResult()) {
+            assos = associations.findAssociation(verticalOffsetAsMinus + 1, isRightFoot);
+        }
+
+        playStep(assos, eventType);
+    }
+
+    protected void playMultifoot(double verticalOffsetAsMinus, State eventType) {
+        // STILL JUMP
+        Association leftFoot = associations.findAssociation(verticalOffsetAsMinus, false);
+        Association rightFoot = associations.findAssociation(verticalOffsetAsMinus, true);
+
+        if (leftFoot.isResult() && leftFoot.dataEquals(rightFoot)) {
             // If the two feet solve to the same sound, except NO_ASSOCIATION, only play the sound once
             if (isRightFoot) {
                 leftFoot = Association.NOT_EMITTER;
@@ -349,7 +367,7 @@ class TerrestrialStepSoundGenerator implements StepSoundGenerator {
             }
         }
 
-        playedSound |= solver.playAssociation(ply, leftFoot, eventType);
-        playedSound |= solver.playAssociation(ply, rightFoot, eventType);
+        playStep(leftFoot, eventType);
+        playStep(rightFoot, eventType);
     }
 }

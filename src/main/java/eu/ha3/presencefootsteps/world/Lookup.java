@@ -6,21 +6,16 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import java.util.Map;
 import java.util.Set;
 
-public interface Lookup<T> extends Loadable {
-    String EMPTY_SUBSTRATE = "";
-    String CARPET_SUBSTRATE = "carpet";
-    String WET_SUBSTRATE = "wet";
-    String FENCE_SUBSTRATE = "bigger";
-    String FOLIAGE_SUBSTRATE = "foliage";
-    String MESSY_SUBSTRATE = "messy";
+import eu.ha3.presencefootsteps.util.BlockReport.Reportable;
 
+public interface Lookup<T> extends Loadable, Reportable {
     /**
      * This will return the appropriate association for the given state and substrate.
      *
      * Returns Emitter.UNASSIGNED when no mapping exists,
      * or Emitter.NOT_EMITTER if such a mapping exists and produces no sound.
      */
-    String getAssociation(T state, String substrate);
+    SoundsKey getAssociation(T state, String substrate);
 
     /**
      * Gets a set of all the substrates this map contains entries for.
@@ -30,13 +25,13 @@ public interface Lookup<T> extends Loadable {
     /**
      * Gets all the associations for the given state.
      */
-    default Map<String, String> getAssociations(T state) {
-        final Map<String, String> result = new Object2ObjectOpenHashMap<>();
+    default Map<String, SoundsKey> getAssociations(T state) {
+        final Map<String, SoundsKey> result = new Object2ObjectOpenHashMap<>();
 
         for (String substrate : getSubstrates()) {
-            String association = getAssociation(state, substrate);
+            SoundsKey association = getAssociation(state, substrate);
 
-            if (Emitter.isResult(association)) {
+            if (association.isResult()) {
                 result.put(substrate, association);
             }
         }

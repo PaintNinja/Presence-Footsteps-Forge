@@ -2,13 +2,14 @@ package eu.ha3.presencefootsteps.sound.player;
 
 import java.util.List;
 import java.util.Random;
-import net.minecraft.world.entity.LivingEntity;
+
 import eu.ha3.presencefootsteps.PresenceFootsteps;
 import eu.ha3.presencefootsteps.sound.Options;
 import eu.ha3.presencefootsteps.util.MathUtil;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.world.entity.LivingEntity;
 
-class DelayedSoundPlayer implements SoundPlayer {
+public class DelayedSoundPlayer implements SoundPlayer {
     private static final boolean USING_LATENESS = true;
     private static final boolean USING_EARLYNESS = true;
 
@@ -34,10 +35,13 @@ class DelayedSoundPlayer implements SoundPlayer {
 
     @Override
     public void playSound(LivingEntity location, String soundName, float volume, float pitch, Options options) {
+        if (!options.containsKey("delay_min") || !options.containsKey("delay_max")) {
+            immediate.playSound(location, soundName, volume, pitch, options);
+            return;
+        }
         pending.add(new PendingSound(location, soundName, volume, pitch, options));
     }
 
-    @Override
     public void think() {
         currentTime = System.currentTimeMillis();
 
@@ -50,10 +54,11 @@ class DelayedSoundPlayer implements SoundPlayer {
         pending.removeIf(PendingSound::tick);
     }
 
-    private class PendingSound {
+    private final class PendingSound {
         private final LivingEntity location;
 
         private final String soundName;
+        private final Options options;
 
         private final float volume;
         private final float pitch;
@@ -66,7 +71,7 @@ class DelayedSoundPlayer implements SoundPlayer {
             this.soundName = soundName;
             this.volume = volume;
             this.pitch = pitch;
-
+            this.options = options;
             maximum = options.containsKey("skippable") ? -1L : (long)options.get("delay_max");
             timeToPlay = System.currentTimeMillis() + Math.max(MathUtil.randAB(getRNG(),
                     (long)options.get("delay_min"),
@@ -77,7 +82,7 @@ class DelayedSoundPlayer implements SoundPlayer {
         public boolean tick() {
             switch (nextState(currentTime)) {
                 case PLAYING:
-                    immediate.playSound(location, soundName, volume, pitch, Options.EMPTY);
+                    immediate.playSound(location, soundName, volume, pitch, options);
                     return false;
                 case SKIPPING:
                     return true;

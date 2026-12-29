@@ -4,10 +4,11 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.util.List;
 import java.util.function.Consumer;
+
+import eu.ha3.presencefootsteps.PresenceFootsteps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
-import eu.ha3.presencefootsteps.PresenceFootsteps;
 
 public interface ResourceUtils {
     static boolean forEach(ResourceLocation id, ResourceManager manager, Consumer<Reader> consumer) {

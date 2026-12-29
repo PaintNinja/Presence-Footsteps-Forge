@@ -14,9 +14,8 @@ public interface Options {
             return 0;
         }
     };
-    Options WET_VOLUME_OPTIONS = ofGetter("volume_percentage", () -> {
-        return PresenceFootsteps.getInstance().config.getWetSoundsVolume() / 100F;
-    });
+    Options WET_VOLUME_OPTIONS = ofGetter("volume_percentage", () -> PresenceFootsteps.getInstance().getConfig().wetSoundsVolume.getPercentage());
+    Options FOLIAGE_VOLUME_OPTIONS = ofGetter("volume_percentage", () -> PresenceFootsteps.getInstance().getConfig().foliageSoundsVolume.getPercentage());
 
     static Options singular(String key, float value) {
         return ofGetter(key, () -> value);
@@ -50,7 +49,6 @@ public interface Options {
             return other;
         }
         return new Options() {
-
             @Override
             public boolean containsKey(String o) {
                 return other.containsKey(o) || self.containsKey(o);

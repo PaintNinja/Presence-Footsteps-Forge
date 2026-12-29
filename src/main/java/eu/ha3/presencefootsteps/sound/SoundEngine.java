@@ -9,22 +9,20 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.stream.Stream;
 
-import net.minecraft.server.packs.resources.PreparableReloadListener;
-import org.jetbrains.annotations.NotNull;
+import eu.ha3.presencefootsteps.sound.generator.StepSoundGenerator;
 import org.jetbrains.annotations.Nullable;
 
 import eu.ha3.presencefootsteps.PFConfig;
-import eu.ha3.presencefootsteps.mixins.IEntity;
-import eu.ha3.presencefootsteps.sound.acoustics.AcousticsJsonParser;
-import eu.ha3.presencefootsteps.sound.generator.Locomotion;
+import eu.ha3.presencefootsteps.sound.player.ImmediateSoundPlayer;
 import eu.ha3.presencefootsteps.util.PlayerUtil;
-import eu.ha3.presencefootsteps.util.ResourceUtils;
+import eu.ha3.presencefootsteps.world.PFSolver;
+import eu.ha3.presencefootsteps.world.Solver;
 import net.minecraft.CrashReport;
 import net.minecraft.CrashReportCategory;
 import net.minecraft.ReportedException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
@@ -35,22 +33,16 @@ import net.minecraft.world.entity.FlyingMob;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.WaterAnimal;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.entity.vehicle.Boat;
 
 public class SoundEngine implements PreparableReloadListener {
-    private static final ResourceLocation BLOCK_MAP = new ResourceLocation("presencefootsteps", "config/blockmap.json");
-    private static final ResourceLocation GOLEM_MAP = new ResourceLocation("presencefootsteps", "config/golemmap.json");
-    private static final ResourceLocation LOCOMOTION_MAP = new ResourceLocation("presencefootsteps", "config/locomotionmap.json");
-    private static final ResourceLocation PRIMITIVE_MAP = new ResourceLocation("presencefootsteps", "config/primitivemap.json");
-    private static final ResourceLocation ACOUSTICS = new ResourceLocation("presencefootsteps", "config/acoustics.json");
-    private static final ResourceLocation VARIATOR = new ResourceLocation("presencefootsteps", "config/variator.json");
-
-    //private static final ResourceLocation ID = new ResourceLocation("presencefootsteps", "sounds");
-
-    private PFIsolator isolator = new PFIsolator(this);
+    private Isolator isolator = new Isolator(this);
+    private final Solver solver = new PFSolver(this);
+    final ImmediateSoundPlayer soundPlayer = new ImmediateSoundPlayer(this);
 
     private final PFConfig config;
 
@@ -65,10 +57,14 @@ public class SoundEngine implements PreparableReloadListener {
 
         if (source instanceof Player) {
             if (PlayerUtil.isClientPlayer(source)) {
-                volume *= config.getClientPlayerVolume() / 100F;
+                volume *= config.clientPlayerVolume.getPercentage();
             } else {
-                volume *= config.getOtherPlayerVolume() / 100F;
+                volume *= config.otherPlayerVolume.getPercentage();
             }
+        } else if (source instanceof Monster) {
+            volume *= config.hostileEntitiesVolume.getPercentage();
+        } else {
+            volume *= config.passiveEntitiesVolume.getPercentage();
         }
 
         float runningProgress = ((StepSoundSource) source).getStepGenerator(this)
@@ -82,6 +78,14 @@ public class SoundEngine implements PreparableReloadListener {
         return isolator;
     }
 
+    public Solver getSolver() {
+        return solver;
+    }
+
+    public PFConfig getConfig() {
+        return config;
+    }
+
     public void reload() {
         if (config.getEnabled()) {
             reloadEverything(Minecraft.getInstance().getResourceManager());
@@ -90,8 +94,19 @@ public class SoundEngine implements PreparableReloadListener {
         }
     }
 
+    public boolean isEnabledFor(Entity entity) {
+        return hasData() && isRunning(Minecraft.getInstance()) && config.getEntitySelector().test(entity);
+    }
+
+    public boolean hasData() {
+        return hasConfigurations;
+    }
+
     public boolean isRunning(Minecraft client) {
-        return hasConfigurations && config.getEnabled() && (client.isLocalServer() || config.getEnabledMP());
+        return hasData()
+                && !client.isPaused()
+                && config.getEnabled()
+                && (client.hasSingleplayerServer() || config.getEnabledMP());
     }
 
     private Stream<? extends Entity> getTargets(final Entity cameraEntity) {
@@ -103,7 +118,7 @@ public class SoundEngine implements PreparableReloadListener {
                             || e instanceof ArmorStand
                             || e instanceof Boat
                             || e instanceof AbstractMinecart)
-                        && !isolator.getGolemMap().contains(e.getType())
+                        && !isolator.golems().contains(e.getType())
                         && !e.isPassenger()
                         && !((LivingEntity)e).isSleeping()
                         && (!(e instanceof Player) || !e.isSpectator())
@@ -125,17 +140,10 @@ public class SoundEngine implements PreparableReloadListener {
     }
 
     public void onFrame(Minecraft client, Entity cameraEntity) {
-        if (!client.isPaused() && isRunning(client)) {
+        if (isRunning(client)) {
             getTargets(cameraEntity).forEach(e -> {
                 try {
-                    ((StepSoundSource) e).getStepGenerator(this).ifPresent(generator -> {
-                        generator.setIsolator(isolator);
-                        if (generator.generateFootsteps((LivingEntity)e)) {
-                            ((IEntity) e).setNextStepDistance(Integer.MAX_VALUE);
-                        } else if (((IEntity) e).getNextStepDistance() == Integer.MAX_VALUE) {
-                            ((IEntity) e).setNextStepDistance(e.moveDist + 1);
-                        }
-                    });
+                    ((StepSoundSource) e).getStepGenerator(this).ifPresent(StepSoundGenerator::generateFootsteps);
                 } catch (Throwable t) {
                     CrashReport report = CrashReport.forThrowable(t, "Generating PF sounds for entity");
                     CrashReportCategory section = report.addCategory("Entity being ticked");
@@ -143,49 +151,31 @@ public class SoundEngine implements PreparableReloadListener {
                         section.setDetail("Entity Type", "null");
                     } else {
                         e.fillCrashReportCategory(section);
-                        section.setDetail("Entity's Locomotion Type", isolator.getLocomotionMap().lookup(e));
-                        section.setDetail("Entity is Golem", isolator.getGolemMap().contains(e.getType()));
+                        section.setDetail("Entity's Locomotion Type", isolator.locomotions().lookup(e));
+                        section.setDetail("Entity is Golem", isolator.golems().contains(e.getType()));
                     }
                     config.populateCrashReport(report.addCategory("PF Configuration"));
                     throw new ReportedException(report);
                 }
             });
 
-            isolator.getSoundPlayer().think(); // Delayed sounds
+            isolator.acoustics().think(); // Delayed sounds
         }
     }
 
     public boolean onSoundRecieved(@Nullable Holder<SoundEvent> event, SoundSource category) {
-        if (event == null || category != SoundSource.PLAYERS || !isRunning(Minecraft.getInstance())) {
-            return false;
-        }
-
-        return event.unwrap().right().filter(sound -> {
-            if (event == SoundEvents.PLAYER_SWIM
-                    || event == SoundEvents.PLAYER_SPLASH
-                    || event == SoundEvents.PLAYER_BIG_FALL
-                    || event == SoundEvents.PLAYER_SMALL_FALL) {
-                       return true;
-                   }
-
-                   //String[] name = sound.getId().getPath().split("\\.");
-                   return false;//name.length > 0
-                          // && "block".contentEquals(name[0])
-                          // && "step".contentEquals(name[name.length - 1]);
+        return event != null && isRunning(Minecraft.getInstance()) && event.unwrap().right().filter(sound -> {
+            return sound == SoundEvents.PLAYER_SWIM
+                || sound == SoundEvents.PLAYER_SPLASH
+                || sound == SoundEvents.PLAYER_BIG_FALL
+                || sound == SoundEvents.PLAYER_SMALL_FALL;
         }).isPresent();
     }
 
-    public Locomotion getLocomotion(LivingEntity entity) {
-        if (entity instanceof Player) {
-            return Locomotion.forPlayer((Player)entity, config.getLocomotion());
-        }
-        return isolator.getLocomotionMap().lookup(entity);
-    }
-
     @Override
-    public @NotNull CompletableFuture<Void> reload(PreparationBarrier sync, ResourceManager sender,
-                                                   ProfilerFiller serverProfiler, ProfilerFiller clientProfiler,
-                                                   Executor serverExecutor, Executor clientExecutor) {
+    public CompletableFuture<Void> reload(PreparationBarrier sync, ResourceManager sender,
+                                          ProfilerFiller serverProfiler, ProfilerFiller clientProfiler,
+                                          Executor serverExecutor, Executor clientExecutor) {
         return sync.wait(null).thenRunAsync(() -> {
             clientProfiler.startTick();
             clientProfiler.push("Reloading PF Sounds");
@@ -196,25 +186,12 @@ public class SoundEngine implements PreparableReloadListener {
     }
 
     public void reloadEverything(ResourceManager manager) {
-        isolator = new PFIsolator(this);
-        hasConfigurations = false;
-
-        hasConfigurations = ResourceUtils.forEachReverse(BLOCK_MAP, manager, isolator.getBlockMap()::load);
-        hasConfigurations |= ResourceUtils.forEach(GOLEM_MAP, manager, isolator.getGolemMap()::load);
-        hasConfigurations |= ResourceUtils.forEach(PRIMITIVE_MAP, manager, isolator.getPrimitiveMap()::load);
-        hasConfigurations |= ResourceUtils.forEach(LOCOMOTION_MAP, manager, isolator.getLocomotionMap()::load);
-        hasConfigurations |= ResourceUtils.forEach(ACOUSTICS, manager, new AcousticsJsonParser(isolator.getAcoustics())::parse);
-        hasConfigurations |= ResourceUtils.forEach(VARIATOR, manager, isolator.getVariator()::load);
+        shutdown();
+        hasConfigurations = isolator.load(manager);
     }
 
     public void shutdown() {
-        isolator = new PFIsolator(this);
+        isolator = new Isolator(this);
         hasConfigurations = false;
-
-        Player player = Minecraft.getInstance().player;
-
-        if (player != null) {
-            ((IEntity) player).setNextStepDistance(0);
-        }
     }
 }

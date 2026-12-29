@@ -1,6 +1,7 @@
 package eu.ha3.presencefootsteps.config;
 
 import java.util.function.Predicate;
+
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
