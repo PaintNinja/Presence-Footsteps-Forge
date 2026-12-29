@@ -142,7 +142,7 @@ public class SoundEngine implements PreparableReloadListener {
 
     // Same value as Objects.hash(type, pos) without the varargs array and the boxed key
     private static int getVisitKey(EntityType<?> type, BlockPos pos) {
-        return 31 * (31 + Objects.hashCode(type)) + Objects.hashCode(pos);
+        return 31 * (31 + type.hashCode()) + Objects.hashCode(pos);
     }
 
     public void onFrame(Minecraft client, Entity cameraEntity) {

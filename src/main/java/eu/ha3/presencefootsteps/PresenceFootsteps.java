@@ -66,7 +66,7 @@ public final class PresenceFootsteps {
         });
 
         engine = new SoundEngine(config);
-        debugHud = new PFDebugHud(engine);
+        debugHud = new PFDebugHud(engine, ctx.getContainer().getModInfo().getVersion().toString());
 
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent event) -> {
             if (event.phase == TickEvent.Phase.END) {

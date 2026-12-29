@@ -23,41 +23,34 @@ import net.minecraftforge.fml.ModList;
 public class PFDebugHud {
 
     private final SoundEngine engine;
+    private final String version;
 
     private final List<String> list = new ArrayList<>();
 
-    PFDebugHud(SoundEngine engine) {
+    PFDebugHud(SoundEngine engine, String version) {
         this.engine = engine;
+        this.version = version;
     }
 
     public void render(HitResult blockHit, HitResult fluidHit, List<String> finalList) {
         Minecraft client = Minecraft.getInstance();
 
         list.add("");
-        list.add(ChatFormatting.UNDERLINE + "Presence Footsteps " + ModList.get().getModContainerById("presencefootsteps").get().getModInfo().getVersion());
+        list.add(ChatFormatting.UNDERLINE + "Presence Footsteps " + version);
 
         PFConfig config = engine.getConfig();
-        list.add(String.format("Enabled: %s, Multiplayer: %s, Running: %s", config.getEnabled(), config.getEnabledMP(), engine.isRunning(client)));
-        list.add(String.format("Volume: Global[G: %s%%, W: %s%%, F: %s%%]",
-                config.getGlobalVolume(),
-                config.wetSoundsVolume,
-                config.foliageSoundsVolume
-        ));
-        list.add(String.format("Entities[H: %s%%, P: %s%%], Players[U: %s%%, T: %s%% ]",
-                config.hostileEntitiesVolume,
-                config.passiveEntitiesVolume,
-                config.clientPlayerVolume,
-                config.otherPlayerVolume
-        ));
-        list.add(String.format("Stepping Mode: %s, Targeting Mode: %s, Footwear: %s", config.getLocomotion() == Locomotion.NONE
-                ? String.format("AUTO (%sDETECTED %s%s)", ChatFormatting.BOLD, Locomotion.forPlayer(client.player, Locomotion.NONE), ChatFormatting.RESET)
-                : config.getLocomotion(), config.getEntitySelector(), config.getEnabledFootwear()));
-        list.add(String.format("Data Loaded: B%s P%s G%s",
-                engine.getIsolator().blocks().getSubstrates().size(),
-                engine.getIsolator().primitives().getSubstrates().size(),
-                engine.getIsolator().golems().getSubstrates().size()
-        ));
-        list.add(String.format("Has Resource Pack: %s%s", engine.hasData() ? ChatFormatting.GREEN : ChatFormatting.RED, engine.hasData()));
+        list.add("Enabled: " + config.getEnabled() + ", Multiplayer: " + config.getEnabledMP() + ", Running: " + engine.isRunning(client));
+        list.add("Volume: Global[G: " + config.getGlobalVolume() + "%, W: " + config.wetSoundsVolume + "%, F: " + config.foliageSoundsVolume + "%]");
+        list.add("Entities[H: " + config.hostileEntitiesVolume + "%, P: " + config.passiveEntitiesVolume + "%], Players[U: " + config.clientPlayerVolume + "%, T: " + config.otherPlayerVolume + "%]");
+        list.add("Stepping Mode: " + (config.getLocomotion() == Locomotion.NONE
+                ? "AUTO (" + ChatFormatting.BOLD + "DETECTED " + Locomotion.forPlayer(client.player, Locomotion.NONE) + ChatFormatting.RESET + ")"
+                : config.getLocomotion()) + ", Targeting Mode: " + config.getEntitySelector() + ", Footwear: " + config.getEnabledFootwear());
+        list.add("Data Loaded:"
+                + " B" + engine.getIsolator().blocks().getSubstrates().size()
+                + " P" + engine.getIsolator().primitives().getSubstrates().size()
+                + " G" + engine.getIsolator().golems().getSubstrates().size()
+        );
+        list.add("Has Resource Pack: " + (engine.hasData() ? ChatFormatting.GREEN : ChatFormatting.RED) + engine.hasData());
 
         insertAt(list, finalList, "Targeted Block: ", -1);
 
@@ -71,7 +64,7 @@ public class PFDebugHud {
             if (!base.isAir()) {
                 list.add(BuiltInRegistries.BLOCK.getKey(base.getBlock()).toString());
             }
-            list.add(String.format(Locale.ENGLISH, "Primitive Key: %s", PrimitiveLookup.getKey(state.getSoundType())));
+            list.add("Primitive Key: " + PrimitiveLookup.getKey(state.getSoundType()));
             BlockPos above = pos.above();
             boolean hasRain = client.level.isRaining() && client.level.getBiome(above).value().getPrecipitationAt(above) == Biome.Precipitation.RAIN;
             boolean hasLava = client.level.getBlockState(above).getFluidState().is(FluidTags.LAVA);
@@ -91,7 +84,7 @@ public class PFDebugHud {
         }
 
         if (client.hitResult instanceof EntityHitResult ehr && ehr.getEntity() != null) {
-            list.add(String.format("Targeted Entity Step Mode: %s", engine.getIsolator().locomotions().lookup(ehr.getEntity())));
+            list.add("Targeted Entity Step Mode: " + engine.getIsolator().locomotions().lookup(ehr.getEntity()));
             renderSoundList("Step Sounds[G]", engine.getIsolator().golems().getAssociations(ehr.getEntity().getType()), list);
             insertAt(list, finalList, "Targeted Entity", 3);
         }
@@ -122,7 +115,7 @@ public class PFDebugHud {
             first = false;
 
             if (!entry.getKey().isEmpty()) {
-                combinedList.append(entry.getKey()).append(":");
+                combinedList.append(entry.getKey()).append(':');
             }
             combinedList.append(entry.getValue().raw());
         }
